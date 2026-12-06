@@ -8,6 +8,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/docling-extractor
     defaults:
       run:
         working-directory: packages/docling-extractor
@@ -16,8 +19,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --upgrade build
+      - run: python -m pip install --upgrade build twine
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
       - run: python -m build
+      - run: python -m twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: packages/docling-extractor/dist/
