@@ -8,6 +8,11 @@ def test_missing_file_returns_stable_failure_contract(tmp_path: Path):
     assert result["registry"]["processing_status"] == "failed"
     assert "pages" in result and "sections" in result and "tables" in result
     assert result["registry"]["errors"]
+    assert result["registry"]["protocol_id"] == result["registry"]["document_id"]
+    assert result["registry"]["source_path"] == str(tmp_path / "missing.pdf")
+    assert result["registry"]["page_count"] == 0
+    assert result["registry"]["error_count"] >= 1
+    assert result["registry"]["processed_at"]
 
 
 def test_document_id_is_sanitized_and_ocr_defaults_off(tmp_path: Path):
