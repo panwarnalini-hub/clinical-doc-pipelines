@@ -13,15 +13,19 @@ The `extract_single_document(input_path, output_dir, document_id=...)` entry poi
 - Docling is loaded lazily and is an optional extra; PDF fallback works without the full Docling stack.
 - OCR is opt-in (`enable_ocr=True`) because it requires the Tesseract system binary and additional runtime resources.
 - Docling v2.156.0 supports a wider range of document formats than the original PDF-focused package.
-- The 2.0.0 candidate currently does not reproduce the original package's claimed 90-second process-termination timeout. Do not publish it for workloads that rely on hard per-document termination until an isolated worker/service timeout is implemented and tested.
+- Extraction now runs in a separate spawned worker process by default. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates the worker on expiry, and returns `processing_status=TIMEOUT`.
+- The Docling PDF pipeline also receives its native `document_timeout` setting where supported. This is an additional cooperative limit; the parent process termination is the hard boundary.
+- Process isolation adds startup overhead and requires callers to use normal Python multiprocessing-safe entry points (for example, protect script entry points with `if __name__ == "__main__":` on Windows).
 - The candidate preserves the output dictionary shape but needs golden-file comparisons against representative documents before production use.
 
 ## Release checklist
 
 - [ ] Run package tests on Python 3.10–3.13.
-- [ ] Add golden fixtures for digital PDF, scanned PDF, DOCX, PPTX, XLSX, and HTML.
+- [x] Add generated DOCX, PPTX, XLSX, and HTML integration smoke fixtures.
+- [ ] Add golden fixtures for digital PDF and scanned PDF, including field-level comparison with the 1.0.0 clinical pipeline.
 - [ ] Verify table extraction, page provenance, image paths, and malformed-file handling.
-- [ ] Implement and test hard timeout/isolation if that guarantee is required.
+- [x] Implement and unit-test hard worker termination at the configured timeout.
+- [ ] Verify timeout behaviour under a real stalled Docling/native-extension workload in a controlled integration environment.
 - [ ] Verify memory/CPU behaviour with representative multi-page files.
 - [ ] Configure PyPI Trusted Publishing for this GitHub repository and the publish workflow.
 - [ ] Build and inspect the wheel and source distribution.
