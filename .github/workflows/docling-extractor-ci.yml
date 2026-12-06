@@ -23,7 +23,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q --ignore=tests/integration
 
   docling-integration:
     runs-on: ubuntu-latest
