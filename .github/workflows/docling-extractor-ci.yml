@@ -1,6 +1,7 @@
 name: Docling Extractor CI
 on:
   push:
+    branches: [main]
     paths:
       - "packages/docling-extractor/**"
   pull_request:
