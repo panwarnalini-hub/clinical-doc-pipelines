@@ -2,7 +2,7 @@
 
 [![PyPI version](https://badge.fury.io/py/docling-extractor.svg)](https://pypi.org/project/docling-extractor/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.9+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![Databricks](https://img.shields.io/badge/platform-Databricks-red.svg)](https://databricks.com/)
 
 End-to-end data engineering pipelines for clinical trial document processing using medallion architecture on Databricks.
@@ -18,6 +18,9 @@ pip install docling-extractor
 **docling-extractor** provides production-grade document extraction with intelligent fallback chains (Docling → PyMuPDF → pdfplumber → Tesseract). Available on PyPI for the data engineering community.
 
  [View on PyPI](https://pypi.org/project/docling-extractor/) |  [Documentation](https://pypi.org/project/docling-extractor/)
+
+
+**Maintainer note:** The reproducible source for the next major package release is being staged under [`packages/docling-extractor`](packages/docling-extractor). Version 2.0.0 is a release candidate on a dedicated branch and is not yet published to PyPI. It targets Docling v2.156.0 and requires Python 3.10+.
 
 ---
 

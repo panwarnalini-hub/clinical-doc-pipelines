@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "docling-extractor"
+version = "2.0.0"
+description = "Structured document extraction with Docling v2 and resilient PDF fallbacks"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{ name = "Nalini Panwar" }]
+dependencies = ["PyMuPDF>=1.24,<2", "pdfplumber>=0.11,<1"]
+
+[project.optional-dependencies]
+full = ["docling>=2.156.0,<3", "pytesseract>=0.3.13,<1", "Pillow>=10,<13"]
+docling = ["docling>=2.156.0,<3"]
+ocr = ["pytesseract>=0.3.13,<1", "Pillow>=10,<13"]
+dev = ["pytest>=8.3,<9", "build>=1.2,<2", "ruff>=0.8,<1"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
