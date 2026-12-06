@@ -53,13 +53,13 @@ The stable output contains `registry`, `pages`, `sections`, `tables`, `images`, 
 | PDF fallback | PyMuPDF text extraction and pdfplumber table extraction |
 | OCR | Optional Tesseract OCR for image-based/low-text PDF pages |
 
-Docling is loaded lazily. The package can still perform PDF fallback extraction without installing the full Docling dependency. OCR is opt-in because it requires system-level Tesseract installation and has different resource characteristics from digital-text extraction.
+Docling is loaded lazily. Each document runs in a separate spawned worker process. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates a stuck worker, and returns `processing_status=TIMEOUT`. The Docling PDF pipeline also receives its native timeout where supported. The worker boundary is intentional: a blocked native extension cannot be reliably stopped by a Python thread timeout. The package can still perform PDF fallback extraction without installing the full Docling dependency. OCR is opt-in because it requires system-level Tesseract installation and has different resource characteristics from digital-text extraction.
 
 ## API
 
 - `extract_single_document(input_path, output_dir, document_id=None, config=None)` — backward-compatible function.
 - `DoclingExtractor(output_dir, config=None).extract(path, doc_id=None)` — reusable extractor instance.
-- `ExtractionConfig(enable_docling=True, enable_ocr=False, save_markdown=True, save_document_json=False)` — runtime configuration.
+- `ExtractionConfig(enable_docling=True, enable_ocr=False, save_markdown=True, save_document_json=False, timeout_seconds=90.0)` — runtime configuration.
 - `is_scanned_pdf(path)` — heuristic scan detection, not a compliance or OCR-quality guarantee.
 
 ## Databricks guidance
@@ -68,7 +68,7 @@ For high-volume or distributed processing, consider running Docling Serve as a s
 
 ## Release validation
 
-Before publishing, run the CI matrix against supported Python versions and validate representative digital PDFs, scanned PDFs, DOCX, PPTX, XLSX, and HTML fixtures. Compare extraction quality and resource consumption against the 1.0.0 baseline. Do not treat an upstream Docling version bump as proof of semantic equivalence.
+CI runs unit tests on Python 3.10–3.13 and a Docling integration lane on Python 3.12 for generated DOCX, PPTX, XLSX, and HTML documents. Digital/scanned PDF golden comparisons and field-level comparison with the 1.0.0 clinical pipeline remain required before claiming production equivalence. The process-timeout unit test proves parent-side termination of a deliberately stalled worker; a controlled real-document stall test remains a release gate. Do not treat an upstream Docling version bump as proof of semantic equivalence.
 
 ## License
 
