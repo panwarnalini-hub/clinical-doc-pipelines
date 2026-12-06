@@ -45,6 +45,9 @@ def test_pdf_fallback_runs_in_isolated_worker(tmp_path: Path):
     pdf = fitz.open()
     page = pdf.new_page()
     page.insert_text((72, 72), "Clinical protocol extraction smoke test")
+    pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 16, 16), 0)
+    pixmap.clear_with(255)
+    page.insert_image(fitz.Rect(100, 100, 200, 200), stream=pixmap.tobytes("png"))
     pdf.save(source)
     pdf.close()
 
@@ -52,3 +55,6 @@ def test_pdf_fallback_runs_in_isolated_worker(tmp_path: Path):
     result = DoclingExtractor(str(tmp_path / "out"), config).extract(str(source))
     assert result["registry"]["processing_status"] == "partial_success"
     assert "Clinical protocol extraction smoke test" in result["pages"][0]["text"]
+    assert len(result["images"]) == 1
+    assert result["images"][0]["protocol_id"] == result["registry"]["protocol_id"]
+    assert Path(result["images"][0]["image_path"]).is_file()
