@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import html
 import logging
-import multiprocessing
+import json
+import os
 import re
+import signal
+import subprocess
+import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -23,59 +28,42 @@ class ExtractionConfig:
     timeout_seconds: float = 90.0
 
 
-def _isolated_worker(send_conn, source_path: str, output_dir: str, config: ExtractionConfig, document_id: str):
-    """Run extraction in a killable child process and return serializable records."""
+def _run_worker_process(command: list[str], timeout_seconds: float):
+    """Run an isolated interpreter and kill its process group at the hard deadline."""
+    kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "posix":
+        kwargs["start_new_session"] = True
+    elif os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    process = subprocess.Popen(command, **kwargs)
     try:
-        extractor = DoclingExtractor(output_dir, config)
-        result = extractor._extract_impl(source_path, document_id)
-        send_conn.send(("ok", result))
-    except BaseException as exc:
-        try:
-            send_conn.send(("error", f"{type(exc).__name__}: {exc}"))
-        except Exception:
-            pass
-    finally:
-        send_conn.close()
-
-
-def _run_isolated(target, args: tuple, timeout_seconds: float):
-    """Run a module-level worker with a parent-enforced wall-clock timeout."""
-    context = multiprocessing.get_context("spawn")
-    receiver, sender = context.Pipe(duplex=False)
-    process = context.Process(target=target, args=(sender, *args), daemon=False)
-    process.start()
-    sender.close()
-    deadline = time.monotonic() + timeout_seconds
-    payload = None
-    received = False
-    try:
-        while time.monotonic() < deadline:
-            if receiver.poll(0.1):
-                payload = receiver.recv()
-                received = True
-                break
-            if not process.is_alive():
-                break
-        if not received and process.is_alive():
+        process.wait(timeout=timeout_seconds)
+        return ("finished", process.returncode)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            try:
+                process.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                pass
+            # Kill any stubborn descendants that remain in the worker's process group.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        else:
             process.terminate()
-            process.join(timeout=2.0)
-            if process.is_alive() and hasattr(process, "kill"):
+            try:
+                process.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
                 process.kill()
-                process.join(timeout=2.0)
-            return ("timeout", None)
-        process.join(timeout=2.0)
-        if process.is_alive():
-            process.terminate()
-            process.join(timeout=2.0)
-            if process.is_alive() and hasattr(process, "kill"):
-                process.kill()
-                process.join(timeout=2.0)
-        return payload if received else ("error", f"Worker exited without a result (exit code {process.exitcode})")
-    finally:
-        receiver.close()
-        if process.is_alive():
-            process.terminate()
-            process.join(timeout=1.0)
+                process.wait()
+        return ("timeout", None)
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -164,24 +152,50 @@ class DoclingExtractor:
             result["registry"]["errors"].append("timeout_seconds must be greater than zero")
             return _finalize_result(result)
         try:
-            state, payload = _run_isolated(
-                _isolated_worker,
-                (str(source), str(self.output_dir), self.config, document_id),
-                self.config.timeout_seconds,
-            )
+            with tempfile.TemporaryDirectory(prefix="docling-extractor-") as worker_dir:
+                request_path = Path(worker_dir) / "request.json"
+                response_path = Path(worker_dir) / "response.json"
+                request_path.write_text(json.dumps({
+                    "source_path": str(source),
+                    "output_dir": str(self.output_dir),
+                    "document_id": document_id,
+                    "config": {
+                        "enable_docling": self.config.enable_docling,
+                        "enable_ocr": self.config.enable_ocr,
+                        "save_markdown": self.config.save_markdown,
+                        "save_document_json": self.config.save_document_json,
+                        "image_scale": self.config.image_scale,
+                        "timeout_seconds": self.config.timeout_seconds,
+                    },
+                }), encoding="utf-8")
+                state, return_code = _run_worker_process(
+                    [sys.executable, "-m", "docling_extractor._worker",
+                     str(request_path), str(response_path)],
+                    self.config.timeout_seconds,
+                )
+                if state == "timeout":
+                    result["registry"].update({"processing_status": "timeout", "tools_used": ["isolated-worker"]})
+                    result["registry"]["errors"].append(
+                        f"Extraction exceeded the hard timeout of {self.config.timeout_seconds:g} seconds; worker process group was terminated."
+                    )
+                    return _finalize_result(result)
+                if not response_path.is_file():
+                    result["registry"]["errors"].append(
+                        f"Isolated extraction worker exited with code {return_code} without writing a result."
+                    )
+                    return _finalize_result(result)
+                worker_result = json.loads(response_path.read_text(encoding="utf-8"))
+                if worker_result.get("state") == "ok":
+                    return _finalize_result(worker_result["result"])
+                result["registry"]["errors"].append(
+                    f"Isolated extraction worker failed: {worker_result.get('error', 'unknown error')}"
+                )
+                return _finalize_result(result)
         except Exception as exc:
-            result["registry"]["errors"].append(f"Could not start isolated extraction worker: {type(exc).__name__}: {exc}")
-            return _finalize_result(result)
-        if state == "ok":
-            return _finalize_result(payload)
-        if state == "timeout":
-            result["registry"].update({"processing_status": "timeout", "tools_used": ["isolated-worker"]})
             result["registry"]["errors"].append(
-                f"Extraction exceeded the hard timeout of {self.config.timeout_seconds:g} seconds; worker process was terminated."
+                f"Could not start isolated extraction worker: {type(exc).__name__}: {exc}"
             )
             return _finalize_result(result)
-        result["registry"]["errors"].append(f"Isolated extraction worker failed: {payload}")
-        return _finalize_result(result)
 
     def _extract_impl(self, path: str, doc_id: str | None = None) -> dict[str, Any]:
         source = Path(path)
