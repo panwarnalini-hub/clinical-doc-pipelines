@@ -15,3 +15,37 @@ def test_document_id_is_sanitized_and_ocr_defaults_off(tmp_path: Path):
     assert extractor.config.enable_ocr is False
     result = extractor.extract(str(tmp_path / "not-here.pdf"), "../../unsafe id")
     assert result["registry"]["document_id"] == "unsafe_id"
+
+def _sleeping_worker(send_conn, delay):
+    import time
+    time.sleep(delay)
+    send_conn.send(("ok", "finished"))
+    send_conn.close()
+
+
+def test_hard_timeout_terminates_worker_process():
+    import time
+    from docling_extractor.extractor import _run_isolated
+
+    started = time.monotonic()
+    state, payload = _run_isolated(_sleeping_worker, (10,), 1.0)
+    elapsed = time.monotonic() - started
+    assert state == "timeout"
+    assert payload is None
+    assert elapsed < 6.0
+
+
+def test_pdf_fallback_runs_in_isolated_worker(tmp_path: Path):
+    import fitz
+
+    source = tmp_path / "sample.pdf"
+    pdf = fitz.open()
+    page = pdf.new_page()
+    page.insert_text((72, 72), "Clinical protocol extraction smoke test")
+    pdf.save(source)
+    pdf.close()
+
+    config = ExtractionConfig(enable_docling=False, timeout_seconds=20)
+    result = DoclingExtractor(str(tmp_path / "out"), config).extract(str(source))
+    assert result["registry"]["processing_status"] == "PARTIAL_SUCCESS"
+    assert "Clinical protocol extraction smoke test" in result["pages"][0]["text"]
