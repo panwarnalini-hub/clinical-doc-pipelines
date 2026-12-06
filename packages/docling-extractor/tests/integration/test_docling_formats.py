@@ -49,7 +49,7 @@ def test_docling_extracts_supported_office_and_html_formats(tmp_path: Path, exte
         ExtractionConfig(enable_docling=True, timeout_seconds=180),
     )
     result = extractor.extract(str(source))
-    assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
+    assert result["registry"]["processing_status"] == "success", result["registry"]["errors"]
     assert result["registry"]["tools_used"] == ["docling"]
     assert (tmp_path / "output" / source.stem / f"{source.stem}.md").is_file()
 
