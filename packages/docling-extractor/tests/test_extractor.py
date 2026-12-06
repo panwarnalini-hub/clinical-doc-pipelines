@@ -30,7 +30,7 @@ def test_hard_timeout_terminates_worker_process_group():
 
     started = time.monotonic()
     state, return_code = _run_worker_process(
-        [sys.executable, "-c", "import time; time.sleep(10)"], 1.0
+        [sys.executable, "-c", "import subprocess,sys,time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); time.sleep(10)"], 1.0
     )
     elapsed = time.monotonic() - started
     assert state == "timeout"
