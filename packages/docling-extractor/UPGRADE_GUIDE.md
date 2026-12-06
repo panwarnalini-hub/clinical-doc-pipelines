@@ -13,7 +13,7 @@ The `extract_single_document(input_path, output_dir, document_id=...)` entry poi
 - Docling is loaded lazily and is an optional extra; PDF fallback works without the full Docling stack.
 - OCR is opt-in (`enable_ocr=True`) because it requires the Tesseract system binary and additional runtime resources.
 - Docling v2.156.0 supports a wider range of document formats than the original PDF-focused package.
-- Extraction now runs in a separate spawned worker process by default. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates the worker on expiry, and returns `processing_status=TIMEOUT`.
+- Extraction now runs in a separate spawned worker process by default. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates the worker on expiry, and returns `processing_status=timeout`.
 - The Docling PDF pipeline also receives its native `document_timeout` setting where supported. This is an additional cooperative limit; the parent process termination is the hard boundary.
 - Process isolation adds startup overhead and requires callers to use normal Python multiprocessing-safe entry points (for example, protect script entry points with `if __name__ == "__main__":` on Windows).
 - The candidate preserves the output dictionary shape but needs golden-file comparisons against representative documents before production use.
