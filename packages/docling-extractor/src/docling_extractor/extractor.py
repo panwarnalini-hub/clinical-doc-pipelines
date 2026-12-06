@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+import html
+import logging
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ExtractionConfig:
+    enable_docling: bool = True
+    enable_ocr: bool = False
+    save_markdown: bool = True
+    save_document_json: bool = False
+    image_scale: float = 1.5
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _safe_document_id(value: str | None, input_path: Path) -> str:
+    raw = value or input_path.stem
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._")
+    return safe[:120] or "document"
+
+
+def _empty_result(document_id: str, input_path: str) -> dict[str, Any]:
+    return {
+        "registry": {
+            "document_id": document_id,
+            "input_path": input_path,
+            "processing_status": "FAILED",
+            "tools_used": [],
+            "errors": [],
+            "extracted_at": _utc_now(),
+        },
+        "pages": [], "sections": [], "tables": [], "images": [], "formulas": [],
+    }
+
+
+def is_scanned_pdf(path: str, sample_pages: int = 3, text_threshold: int = 100) -> bool:
+    """Heuristically detect image-based PDFs; detection failure is not treated as scanned."""
+    try:
+        import fitz
+        with fitz.open(path) as document:
+            if document.page_count == 0:
+                return False
+            page_count = min(max(sample_pages, 1), document.page_count)
+            chars = 0
+            images = 0
+            for page in document[:page_count]:
+                chars += len(page.get_text().strip())
+                images += len(page.get_images(full=True))
+            return (chars / page_count) < text_threshold and images > 0
+    except Exception as exc:
+        logger.debug("Scanned-PDF detection failed for %s: %s", path, exc)
+        return False
+
+
+class DoclingExtractor:
+    """Extract structured content while preserving a stable dictionary output contract.
+
+    Docling is loaded lazily. Install the optional `docling` or `full` extra to enable
+    multi-format structured extraction. PDF fallbacks remain available without Docling.
+    """
+
+    def __init__(self, output_dir: str, config: ExtractionConfig | None = None):
+        self.output_dir = Path(output_dir)
+        self.config = config or ExtractionConfig()
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+
+    def extract(self, path: str, doc_id: str | None = None) -> dict[str, Any]:
+        source = Path(path)
+        document_id = _safe_document_id(doc_id, source)
+        result = _empty_result(document_id, str(source))
+        if not source.is_file():
+            result["registry"]["errors"].append(f"Input file does not exist: {source}")
+            return result
+
+        docling_error = None
+        if self.config.enable_docling:
+            try:
+                return self._extract_with_docling(source, document_id, result)
+            except ImportError as exc:
+                docling_error = f"Docling is not installed: {exc}"
+            except Exception as exc:
+                docling_error = f"Docling extraction failed: {type(exc).__name__}: {exc}"
+                logger.exception("Docling extraction failed for %s", source)
+
+        if source.suffix.lower() == ".pdf":
+            fallback = self._extract_pdf_fallback(source, document_id, result)
+            if docling_error:
+                fallback["registry"]["errors"].insert(0, docling_error)
+            return fallback
+
+        if docling_error:
+            result["registry"]["errors"].append(docling_error)
+        else:
+            result["registry"]["errors"].append(
+                "No extractor is configured for this format. Install docling-extractor[docling]."
+            )
+        return result
+
+    def _build_converter(self, suffix: str):
+        from docling.document_converter import DocumentConverter
+        if suffix != ".pdf":
+            return DocumentConverter()
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import PdfFormatOption
+        options = PdfPipelineOptions()
+        options.images_scale = self.config.image_scale
+        options.generate_page_images = False
+        options.generate_picture_images = True
+        options.do_ocr = self.config.enable_ocr
+        options.do_table_structure = True
+        return DocumentConverter(format_options={
+            InputFormat.PDF: PdfFormatOption(pipeline_options=options)
+        })
+
+    def _extract_with_docling(self, source: Path, document_id: str, result: dict[str, Any]) -> dict[str, Any]:
+        from docling_core.types.doc.document import PictureItem, SectionHeaderItem, TableItem
+        converter = self._build_converter(source.suffix.lower())
+        conversion = converter.convert(str(source))
+        document = conversion.document
+        output_dir = self.output_dir / document_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        pages_text: dict[int, list[str]] = {}
+        sections = []
+        for item, _level in document.iterate_items():
+            text = (getattr(item, "text", None) or "").strip()
+            provenance = getattr(item, "prov", None) or []
+            page_number = int(provenance[0].page_no) if provenance else None
+            if text and page_number is not None:
+                pages_text.setdefault(page_number, []).append(text)
+            if not text or isinstance(item, (TableItem, PictureItem)):
+                continue
+            label = getattr(getattr(item, "label", None), "value", None)
+            if isinstance(item, SectionHeaderItem):
+                section_type = "heading"
+                heading_level = getattr(item, "level", None)
+            else:
+                section_type = self._map_label(label)
+                heading_level = None
+            bbox = [None, None, None, None]
+            if provenance and getattr(provenance[0], "bbox", None):
+                box = provenance[0].bbox
+                bbox = [box.l, box.t, box.r, box.b]
+            sections.append({
+                "section_id": f"{document_id}_s{len(sections) + 1:05d}",
+                "document_id": document_id, "page_number": page_number or 0,
+                "sequence_number": len(sections) + 1, "section_type": section_type,
+                "content_text": text, "heading_level": heading_level,
+                "bbox_x0": bbox[0], "bbox_y0": bbox[1], "bbox_x1": bbox[2], "bbox_y1": bbox[3],
+                "source_path": str(source),
+            })
+
+        pages = [{
+            "document_id": document_id, "page_number": page_no,
+            "text": "\n".join(lines), "source_path": str(source),
+        } for page_no, lines in sorted(pages_text.items())]
+        tables = []
+        for index, item in enumerate(getattr(document, "tables", []), start=1):
+            provenance = getattr(item, "prov", None) or []
+            page_no = int(provenance[0].page_no) if provenance else 0
+            data = getattr(item, "data", None)
+            rows = getattr(data, "num_rows", 0) if data else 0
+            cols = getattr(data, "num_cols", 0) if data else 0
+            try:
+                table_html = item.export_to_html()
+            except Exception:
+                table_html = ""
+            try:
+                table_md = item.export_to_markdown()
+            except Exception:
+                table_md = ""
+            tables.append({
+                "table_id": f"{document_id}_tbl{index:04d}", "document_id": document_id,
+                "page_number": page_no, "html": table_html, "markdown": table_md,
+                "row_count": rows, "column_count": cols, "source_path": str(source),
+            })
+
+        images = []
+        for index, item in enumerate(getattr(document, "pictures", []), start=1):
+            provenance = getattr(item, "prov", None) or []
+            page_no = int(provenance[0].page_no) if provenance else 0
+            image_path = None
+            width = height = None
+            image_ref = getattr(item, "image", None)
+            pil_image = getattr(image_ref, "pil_image", None) if image_ref else None
+            if pil_image is not None:
+                width, height = pil_image.size
+                image_path = output_dir / f"page_{page_no:04d}_image_{index:04d}.png"
+                pil_image.save(image_path, format="PNG")
+                image_path = str(image_path)
+            images.append({
+                "image_id": f"{document_id}_img{index:04d}", "document_id": document_id,
+                "page_number": page_no, "image_format": "PNG", "image_path": image_path,
+                "width": width, "height": height, "source_path": str(source),
+            })
+
+        markdown_path = None
+        if self.config.save_markdown:
+            markdown_path = output_dir / f"{document_id}.md"
+            markdown_path.write_text(document.export_to_markdown(), encoding="utf-8")
+        json_path = None
+        if self.config.save_document_json:
+            import json
+            json_path = output_dir / f"{document_id}.json"
+            json_path.write_text(json.dumps(document.export_to_dict(), ensure_ascii=False), encoding="utf-8")
+
+        result.update({"pages": pages, "sections": sections, "tables": tables, "images": images})
+        result["registry"].update({
+            "processing_status": "SUCCESS", "tools_used": ["docling"],
+            "extracted_at": _utc_now(), "markdown_path": str(markdown_path) if markdown_path else None,
+            "document_json_path": str(json_path) if json_path else None,
+        })
+        return result
+
+    def _extract_pdf_fallback(self, source: Path, document_id: str, result: dict[str, Any]) -> dict[str, Any]:
+        tools = []
+        errors = result["registry"]["errors"]
+        pages = []
+        try:
+            import fitz
+            with fitz.open(source) as pdf:
+                for index, page in enumerate(pdf, start=1):
+                    text = page.get_text("text") or ""
+                    if self.config.enable_ocr and len(text.strip()) < 40:
+                        try:
+                            import pytesseract
+                            from PIL import Image
+                            pix = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+                            image = Image.frombytes("RGB", [pix.width, pix.height], pix.samples)
+                            text = pytesseract.image_to_string(image) or text
+                            if "tesseract" not in tools:
+                                tools.append("tesseract")
+                        except Exception as exc:
+                            errors.append(f"OCR unavailable on page {index}: {exc}")
+                    pages.append({"document_id": document_id, "page_number": index,
+                                  "text": text, "source_path": str(source)})
+            tools.insert(0, "pymupdf")
+        except Exception as exc:
+            errors.append(f"PyMuPDF fallback failed: {exc}")
+
+        tables = []
+        try:
+            import pdfplumber
+            with pdfplumber.open(source) as pdf:
+                for page_no, page in enumerate(pdf.pages, start=1):
+                    for table_no, rows in enumerate(page.extract_tables() or [], start=1):
+                        normalized = [[cell or "" for cell in row] for row in rows]
+                        markdown = ""
+                        if normalized:
+                            header = normalized[0]
+                            markdown = "| " + " | ".join(header) + " |\n"
+                            markdown += "| " + " | ".join(["---"] * len(header)) + " |\n"
+                            markdown += "\n".join("| " + " | ".join(row) + " |" for row in normalized[1:])
+                        table_html = "<table>" + "".join(
+                            "<tr>" + "".join("<td>" + html.escape(str(cell)) + "</td>" for cell in row) + "</tr>"
+                            for row in normalized
+                        ) + "</table>"
+                        tables.append({"table_id": f"{document_id}_p{page_no}_t{table_no}",
+                                       "document_id": document_id, "page_number": page_no,
+                                       "html": table_html, "markdown": markdown,
+                                       "row_count": len(normalized),
+                                       "column_count": max((len(row) for row in normalized), default=0),
+                                       "source_path": str(source)})
+            tools.append("pdfplumber")
+        except Exception as exc:
+            errors.append(f"pdfplumber fallback failed: {exc}")
+
+        result["pages"] = pages
+        result["tables"] = tables
+        result["sections"] = [{"section_id": f"{document_id}_p{p['page_number']}",
+                               "document_id": document_id, "page_number": p["page_number"],
+                               "sequence_number": p["page_number"], "section_type": "page_text",
+                               "content_text": p["text"], "source_path": str(source)}
+                              for p in pages if p["text"].strip()]
+        result["registry"].update({
+            "processing_status": "PARTIAL_SUCCESS" if pages or tables else "FAILED",
+            "tools_used": tools, "extracted_at": _utc_now(),
+        })
+        if not pages and not tables and not errors:
+            errors.append("No extractable text or tables were found.")
+        return result
+
+    @staticmethod
+    def _map_label(label: str | None) -> str:
+        mapping = {"title": "title", "document_index": "toc", "section_header": "heading",
+                   "paragraph": "paragraph", "text": "paragraph", "list_item": "list_item",
+                   "caption": "caption", "formula": "equation", "footnote": "footnote"}
+        return mapping.get((label or "paragraph").lower(), "paragraph")
+
+
+def extract_single_document(
+    input_path: str | None = None,
+    output_dir: str = "./output",
+    document_id: str | None = None,
+    path: str | None = None,
+    config: ExtractionConfig | None = None,
+) -> dict[str, Any]:
+    """Backward-compatible functional entry point used by the 1.0 API."""
+    selected_path = input_path or path
+    if not selected_path:
+        result = _empty_result("document", "")
+        result["registry"]["errors"].append("input_path is required")
+        return result
+    return DoclingExtractor(output_dir, config).extract(selected_path, document_id)
