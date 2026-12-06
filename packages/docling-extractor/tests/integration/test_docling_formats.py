@@ -68,7 +68,7 @@ def test_docling_digital_pdf_extracts_text_and_page_provenance(tmp_path: Path):
         str(tmp_path / "output"),
         ExtractionConfig(enable_docling=True, timeout_seconds=180),
     ).extract(str(source))
-    assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
+    assert result["registry"]["processing_status"] == "success", result["registry"]["errors"]
     assert result["pages"]
     assert "Protocol Alpha" in " ".join(page["text"] for page in result["pages"])
     assert all("page_number" in page for page in result["pages"])
@@ -96,6 +96,6 @@ def test_docling_scanned_pdf_ocr_extracts_text(tmp_path: Path):
         str(tmp_path / "output"),
         ExtractionConfig(enable_docling=True, enable_ocr=True, timeout_seconds=180),
     ).extract(str(source))
-    assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
+    assert result["registry"]["processing_status"] == "success", result["registry"]["errors"]
     extracted = " ".join(page["text"] for page in result["pages"])
     assert "Scanned Protocol Beta" in extracted
