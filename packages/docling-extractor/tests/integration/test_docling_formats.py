@@ -99,5 +99,6 @@ def test_docling_scanned_pdf_ocr_extracts_text(tmp_path: Path):
         ExtractionConfig(enable_docling=True, enable_ocr=True, timeout_seconds=180),
     ).extract(str(source))
     assert result["registry"]["processing_status"] == "success", result["registry"]["errors"]
-    extracted = " ".join(page["text"] for page in result["pages"])
+    import re
+    extracted = re.sub(r"\\s+", " ", " ".join(page["text"] for page in result["pages"]))
     assert "Scanned Protocol Beta" in extracted
