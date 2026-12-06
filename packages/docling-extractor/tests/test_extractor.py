@@ -6,6 +6,8 @@ from docling_extractor import ExtractionConfig, DoclingExtractor, extract_single
 def test_missing_file_returns_stable_failure_contract(tmp_path: Path):
     result = extract_single_document(str(tmp_path / "missing.pdf"), str(tmp_path / "out"))
     assert result["registry"]["processing_status"] == "failed"
+    assert set(result) == {"registry", "pages", "sections", "tables", "images", "formulas"}
+    assert {"protocol_id", "document_id", "source_path", "processing_status", "page_count", "error_count", "processed_at", "tools_used", "error_message"} <= set(result["registry"])
     assert "pages" in result and "sections" in result and "tables" in result
     assert result["registry"]["errors"]
     assert result["registry"]["protocol_id"] == result["registry"]["document_id"]
