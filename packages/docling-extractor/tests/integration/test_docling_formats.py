@@ -52,3 +52,50 @@ def test_docling_extracts_supported_office_and_html_formats(tmp_path: Path, exte
     assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
     assert result["registry"]["tools_used"] == ["docling"]
     assert (tmp_path / "output" / source.stem / f"{source.stem}.md").is_file()
+
+
+def test_docling_digital_pdf_extracts_text_and_page_provenance(tmp_path: Path):
+    import fitz
+
+    source = tmp_path / "digital.pdf"
+    pdf = fitz.open()
+    page = pdf.new_page()
+    page.insert_text((72, 72), "Protocol Alpha: Patient eligibility criteria", fontsize=16)
+    pdf.save(source)
+    pdf.close()
+
+    result = DoclingExtractor(
+        str(tmp_path / "output"),
+        ExtractionConfig(enable_docling=True, timeout_seconds=180),
+    ).extract(str(source))
+    assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
+    assert result["pages"]
+    assert "Protocol Alpha" in " ".join(page["text"] for page in result["pages"])
+    assert all("page_number" in page for page in result["pages"])
+
+
+def test_docling_scanned_pdf_ocr_extracts_text(tmp_path: Path):
+    import fitz
+    from PIL import Image, ImageDraw
+    from io import BytesIO
+
+    source = tmp_path / "scanned.pdf"
+    image = Image.new("RGB", (1800, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.text((80, 100), "Scanned Protocol Beta Patient Eligibility", fill="black")
+    image_buffer = BytesIO()
+    image.save(image_buffer, format="PNG")
+
+    pdf = fitz.open()
+    page = pdf.new_page(width=612, height=792)
+    page.insert_image(page.rect, stream=image_buffer.getvalue())
+    pdf.save(source)
+    pdf.close()
+
+    result = DoclingExtractor(
+        str(tmp_path / "output"),
+        ExtractionConfig(enable_docling=True, enable_ocr=True, timeout_seconds=180),
+    ).extract(str(source))
+    assert result["registry"]["processing_status"] == "SUCCESS", result["registry"]["errors"]
+    extracted = " ".join(page["text"] for page in result["pages"])
+    assert "Scanned Protocol Beta" in extracted
