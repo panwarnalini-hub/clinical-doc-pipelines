@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import html
 import logging
+import multiprocessing
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +20,62 @@ class ExtractionConfig:
     save_markdown: bool = True
     save_document_json: bool = False
     image_scale: float = 1.5
+    timeout_seconds: float = 90.0
 
+
+def _isolated_worker(send_conn, source_path: str, output_dir: str, config: ExtractionConfig, document_id: str):
+    """Run extraction in a killable child process and return serializable records."""
+    try:
+        extractor = DoclingExtractor(output_dir, config)
+        result = extractor._extract_impl(source_path, document_id)
+        send_conn.send(("ok", result))
+    except BaseException as exc:
+        try:
+            send_conn.send(("error", f"{type(exc).__name__}: {exc}"))
+        except Exception:
+            pass
+    finally:
+        send_conn.close()
+
+
+def _run_isolated(target, args: tuple, timeout_seconds: float):
+    """Run a module-level worker with a parent-enforced wall-clock timeout."""
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    process = context.Process(target=target, args=(sender, *args), daemon=False)
+    process.start()
+    sender.close()
+    deadline = time.monotonic() + timeout_seconds
+    payload = None
+    received = False
+    try:
+        while time.monotonic() < deadline:
+            if receiver.poll(0.1):
+                payload = receiver.recv()
+                received = True
+                break
+            if not process.is_alive():
+                break
+        if not received and process.is_alive():
+            process.terminate()
+            process.join(timeout=2.0)
+            if process.is_alive() and hasattr(process, "kill"):
+                process.kill()
+                process.join(timeout=2.0)
+            return ("timeout", None)
+        process.join(timeout=2.0)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=2.0)
+            if process.is_alive() and hasattr(process, "kill"):
+                process.kill()
+                process.join(timeout=2.0)
+        return payload if received else ("error", f"Worker exited without a result (exit code {process.exitcode})")
+    finally:
+        receiver.close()
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=1.0)
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -82,6 +139,36 @@ class DoclingExtractor:
         if not source.is_file():
             result["registry"]["errors"].append(f"Input file does not exist: {source}")
             return result
+        if self.config.timeout_seconds <= 0:
+            result["registry"]["errors"].append("timeout_seconds must be greater than zero")
+            return result
+        try:
+            state, payload = _run_isolated(
+                _isolated_worker,
+                (str(source), str(self.output_dir), self.config, document_id),
+                self.config.timeout_seconds,
+            )
+        except Exception as exc:
+            result["registry"]["errors"].append(f"Could not start isolated extraction worker: {type(exc).__name__}: {exc}")
+            return result
+        if state == "ok":
+            return payload
+        if state == "timeout":
+            result["registry"].update({"processing_status": "TIMEOUT", "tools_used": ["isolated-worker"]})
+            result["registry"]["errors"].append(
+                f"Extraction exceeded the hard timeout of {self.config.timeout_seconds:g} seconds; worker process was terminated."
+            )
+            return result
+        result["registry"]["errors"].append(f"Isolated extraction worker failed: {payload}")
+        return result
+
+    def _extract_impl(self, path: str, doc_id: str | None = None) -> dict[str, Any]:
+        source = Path(path)
+        document_id = _safe_document_id(doc_id, source)
+        result = _empty_result(document_id, str(source))
+        if not source.is_file():
+            result["registry"]["errors"].append(f"Input file does not exist: {source}")
+            return result
 
         docling_error = None
         if self.config.enable_docling:
@@ -120,6 +207,8 @@ class DoclingExtractor:
         options.generate_picture_images = True
         options.do_ocr = self.config.enable_ocr
         options.do_table_structure = True
+        if hasattr(options, "document_timeout"):
+            options.document_timeout = self.config.timeout_seconds
         return DocumentConverter(format_options={
             InputFormat.PDF: PdfFormatOption(pipeline_options=options)
         })
