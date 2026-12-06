@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 — 2026-12-06 (release candidate)
+## 2.0.0 — 2026-12-06 (release candidate)
 
 - Add a canonical, reproducible package source tree under `packages/docling-extractor`.
 - Target Docling v2.156.0 through an optional integration extra.
