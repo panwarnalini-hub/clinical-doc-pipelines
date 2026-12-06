@@ -5,7 +5,7 @@ from docling_extractor import ExtractionConfig, DoclingExtractor, extract_single
 
 def test_missing_file_returns_stable_failure_contract(tmp_path: Path):
     result = extract_single_document(str(tmp_path / "missing.pdf"), str(tmp_path / "out"))
-    assert result["registry"]["processing_status"] == "FAILED"
+    assert result["registry"]["processing_status"] == "failed"
     assert "pages" in result and "sections" in result and "tables" in result
     assert result["registry"]["errors"]
 
@@ -47,5 +47,5 @@ def test_pdf_fallback_runs_in_isolated_worker(tmp_path: Path):
 
     config = ExtractionConfig(enable_docling=False, timeout_seconds=20)
     result = DoclingExtractor(str(tmp_path / "out"), config).extract(str(source))
-    assert result["registry"]["processing_status"] == "PARTIAL_SUCCESS"
+    assert result["registry"]["processing_status"] == "partial_success"
     assert "Clinical protocol extraction smoke test" in result["pages"][0]["text"]
