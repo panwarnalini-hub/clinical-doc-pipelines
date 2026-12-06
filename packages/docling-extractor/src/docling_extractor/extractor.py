@@ -154,17 +154,18 @@ class DoclingExtractor:
                 bbox = [box.l, box.t, box.r, box.b]
             sections.append({
                 "section_id": f"{document_id}_s{len(sections) + 1:05d}",
-                "document_id": document_id, "page_number": page_number or 0,
+                "document_id": document_id, "protocol_id": document_id, "page_number": page_number or 0,
                 "sequence_number": len(sections) + 1, "section_type": section_type,
                 "content_text": text, "heading_level": heading_level,
                 "bbox_x0": bbox[0], "bbox_y0": bbox[1], "bbox_x1": bbox[2], "bbox_y1": bbox[3],
                 "source_path": str(source),
             })
 
+        page_numbers = set(getattr(document, "pages", {}).keys()) | set(pages_text.keys())
         pages = [{
-            "document_id": document_id, "page_number": page_no,
-            "text": "\n".join(lines), "source_path": str(source),
-        } for page_no, lines in sorted(pages_text.items())]
+            "document_id": document_id, "protocol_id": document_id, "page_number": int(page_no),
+            "text": "\n".join(pages_text.get(page_no, [])), "source_path": str(source),
+        } for page_no in sorted(page_numbers)]
         tables = []
         for index, item in enumerate(getattr(document, "tables", []), start=1):
             provenance = getattr(item, "prov", None) or []
@@ -182,7 +183,7 @@ class DoclingExtractor:
                 table_md = ""
             tables.append({
                 "table_id": f"{document_id}_tbl{index:04d}", "document_id": document_id,
-                "page_number": page_no, "html": table_html, "markdown": table_md,
+                "protocol_id": document_id, "page_number": page_no, "html": table_html, "markdown": table_md,
                 "row_count": rows, "column_count": cols, "source_path": str(source),
             })
 
@@ -201,7 +202,7 @@ class DoclingExtractor:
                 image_path = str(image_path)
             images.append({
                 "image_id": f"{document_id}_img{index:04d}", "document_id": document_id,
-                "page_number": page_no, "image_format": "PNG", "image_path": image_path,
+                "protocol_id": document_id, "page_number": page_no, "image_format": "PNG", "image_path": image_path,
                 "width": width, "height": height, "source_path": str(source),
             })
 
@@ -243,8 +244,8 @@ class DoclingExtractor:
                                 tools.append("tesseract")
                         except Exception as exc:
                             errors.append(f"OCR unavailable on page {index}: {exc}")
-                    pages.append({"document_id": document_id, "page_number": index,
-                                  "text": text, "source_path": str(source)})
+                    pages.append({"document_id": document_id, "protocol_id": document_id,
+                                  "page_number": index, "text": text, "source_path": str(source)})
             tools.insert(0, "pymupdf")
         except Exception as exc:
             errors.append(f"PyMuPDF fallback failed: {exc}")
@@ -279,7 +280,7 @@ class DoclingExtractor:
         result["pages"] = pages
         result["tables"] = tables
         result["sections"] = [{"section_id": f"{document_id}_p{p['page_number']}",
-                               "document_id": document_id, "page_number": p["page_number"],
+                               "document_id": document_id, "protocol_id": document_id, "page_number": p["page_number"],
                                "sequence_number": p["page_number"], "section_type": "page_text",
                                "content_text": p["text"], "source_path": str(source)}
                               for p in pages if p["text"].strip()]
