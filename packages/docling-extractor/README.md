@@ -2,28 +2,28 @@
 
 Structured document extraction with Docling v2, stable output records, and resilient PDF fallbacks.
 
-**Release candidate:** 1.1.0. The source package is staged on the `release/docling-extractor-1.1.0` branch; it has not yet been published to PyPI.
+**Release candidate:** 2.0.0. The source package is staged on the `release/docling-extractor-2.0.0` branch; it has not yet been published to PyPI.
 
-## Why 1.1.0
+## Why 2.0.0
 
 The original 1.0.0 release shipped December 2025. Docling has continued evolving; the current upstream release checked for this refresh is 2.156.0 (December 2, 2026). Docling now supports a much broader set of document formats and new model-backed document understanding capabilities. This release updates the integration boundary while keeping the original dictionary-oriented extraction entry point.
 
 ## Install
 
 ```bash
-pip install "docling-extractor==1.1.0"
+pip install "docling-extractor==2.0.0"
 ```
 
 Install the current Docling v2 integration:
 
 ```bash
-pip install "docling-extractor[docling]==1.1.0"
+pip install "docling-extractor[docling]==2.0.0"
 ```
 
 Install OCR support too (Tesseract must also be installed as an operating-system package):
 
 ```bash
-pip install "docling-extractor[full]==1.1.0"
+pip install "docling-extractor[full]==2.0.0"
 ```
 
 Python 3.10+ is required for the Docling v2 integration. Base PDF fallback dependencies remain lighter than the full Docling stack.
