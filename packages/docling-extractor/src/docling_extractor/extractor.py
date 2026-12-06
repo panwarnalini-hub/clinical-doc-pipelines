@@ -352,8 +352,12 @@ class DoclingExtractor:
         tools = []
         errors = result["registry"]["errors"]
         pages = []
+        images = []
         try:
             import fitz
+            image_output_dir = self.output_dir / document_id
+            image_output_dir.mkdir(parents=True, exist_ok=True)
+            image_sequence = 0
             with fitz.open(source) as pdf:
                 for index, page in enumerate(pdf, start=1):
                     text = page.get_text("text") or ""
@@ -370,6 +374,22 @@ class DoclingExtractor:
                             errors.append(f"OCR unavailable on page {index}: {exc}")
                     pages.append({"document_id": document_id, "protocol_id": document_id,
                                   "page_number": index, "text": text, "source_path": str(source)})
+                    for image_info in page.get_images(full=True):
+                        try:
+                            image_sequence += 1
+                            extracted_image = pdf.extract_image(image_info[0])
+                            extension = extracted_image.get("ext", "png")
+                            image_path = image_output_dir / f"page_{index:04d}_image_{image_sequence:04d}.{extension}"
+                            image_path.write_bytes(extracted_image["image"])
+                            images.append({
+                                "image_id": f"{document_id}_p{index:04d}_img{image_sequence:04d}",
+                                "document_id": document_id, "protocol_id": document_id,
+                                "page_number": index, "image_format": extension.upper(),
+                                "image_path": str(image_path), "width": extracted_image.get("width"),
+                                "height": extracted_image.get("height"), "source_path": str(source),
+                            })
+                        except Exception as exc:
+                            errors.append(f"Image extraction failed on page {index}: {exc}")
             tools.insert(0, "pymupdf")
         except Exception as exc:
             errors.append(f"PyMuPDF fallback failed: {exc}")
@@ -392,7 +412,7 @@ class DoclingExtractor:
                             for row in normalized
                         ) + "</table>"
                         tables.append({"table_id": f"{document_id}_p{page_no}_t{table_no}",
-                                       "document_id": document_id, "page_number": page_no,
+                                       "document_id": document_id, "protocol_id": document_id, "page_number": page_no,
                                        "html": table_html, "markdown": markdown,
                                        "row_count": len(normalized),
                                        "column_count": max((len(row) for row in normalized), default=0),
@@ -403,6 +423,7 @@ class DoclingExtractor:
 
         result["pages"] = pages
         result["tables"] = tables
+        result["images"] = images
         result["sections"] = [{"section_id": f"{document_id}_p{p['page_number']}",
                                "document_id": document_id, "protocol_id": document_id, "page_number": p["page_number"],
                                "sequence_number": p["page_number"], "section_type": "page_text",
