@@ -43,7 +43,7 @@ print(result["registry"]["tools_used"])
 print(len(result["pages"]), len(result["tables"]))
 ```
 
-The stable output contains `registry`, `pages`, `sections`, `tables`, `images`, and `formulas`. `registry` includes processing status, tools used, timestamps, and errors.
+The stable output contains `registry`, `pages`, `sections`, `tables`, `images`, and `formulas`. The 1.0.0 registry fields are retained: `protocol_id`, `document_id`, `source_path`, lowercase `processing_status`, `page_count`, `error_count`, `processed_at`, `tools_used`, and `error_message`. Version 2.0 adds `input_path`, `extracted_at`, and structured `errors` without removing the existing fields.
 
 ## Supported processing modes
 
