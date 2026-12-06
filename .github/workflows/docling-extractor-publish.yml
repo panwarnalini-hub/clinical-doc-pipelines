@@ -24,6 +24,8 @@ jobs:
       - run: pytest -q
       - run: python -m build
       - run: python -m twine check dist/*
+      - run: pip install --force-reinstall --no-deps dist/*.whl
+      - run: python -c "import docling_extractor; print(docling_extractor.__version__)"
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: packages/docling-extractor/dist/
