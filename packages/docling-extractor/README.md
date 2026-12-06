@@ -53,7 +53,7 @@ The stable output contains `registry`, `pages`, `sections`, `tables`, `images`, 
 | PDF fallback | PyMuPDF text extraction and pdfplumber table extraction |
 | OCR | Optional Tesseract OCR for image-based/low-text PDF pages |
 
-Docling is loaded lazily. Each document runs in a separate spawned worker process. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates a stuck worker, and returns `processing_status=TIMEOUT`. The Docling PDF pipeline also receives its native timeout where supported. The worker boundary is intentional: a blocked native extension cannot be reliably stopped by a Python thread timeout. The package can still perform PDF fallback extraction without installing the full Docling dependency. OCR is opt-in because it requires system-level Tesseract installation and has different resource characteristics from digital-text extraction.
+Docling is loaded lazily. Each document runs in a separate spawned worker process. The parent enforces a hard wall-clock timeout (90 seconds by default), terminates a stuck worker, and returns `processing_status=timeout`. The Docling PDF pipeline also receives its native timeout where supported. The worker boundary is intentional: a blocked native extension cannot be reliably stopped by a Python thread timeout. The package can still perform PDF fallback extraction without installing the full Docling dependency. OCR is opt-in because it requires system-level Tesseract installation and has different resource characteristics from digital-text extraction.
 
 ## API
 
