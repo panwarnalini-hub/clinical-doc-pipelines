@@ -76,13 +76,15 @@ def test_docling_digital_pdf_extracts_text_and_page_provenance(tmp_path: Path):
 
 def test_docling_scanned_pdf_ocr_extracts_text(tmp_path: Path):
     import fitz
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
     from io import BytesIO
 
     source = tmp_path / "scanned.pdf"
-    image = Image.new("RGB", (1800, 300), "white")
+    image = Image.new("RGB", (1200, 1550), "white")
     draw = ImageDraw.Draw(image)
-    draw.text((80, 100), "Scanned Protocol Beta Patient Eligibility", fill="black")
+    font = ImageFont.load_default(size=56)
+    draw.text((80, 300), "Scanned Protocol Beta", fill="black", font=font)
+    draw.text((80, 430), "Patient Eligibility", fill="black", font=font)
     image_buffer = BytesIO()
     image.save(image_buffer, format="PNG")
 
