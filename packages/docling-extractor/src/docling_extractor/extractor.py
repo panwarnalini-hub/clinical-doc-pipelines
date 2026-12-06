@@ -88,17 +88,38 @@ def _safe_document_id(value: str | None, input_path: Path) -> str:
 
 
 def _empty_result(document_id: str, input_path: str) -> dict[str, Any]:
+    now = _utc_now()
     return {
         "registry": {
+            # 1.0.0 clinical-pipeline registry fields retained for downstream Delta schemas.
+            "protocol_id": document_id,
             "document_id": document_id,
-            "input_path": input_path,
-            "processing_status": "FAILED",
+            "source_path": input_path,
+            "processing_status": "failed",
+            "page_count": 0,
+            "error_count": 0,
+            "processed_at": now,
             "tools_used": [],
+            "error_message": "",
+            # Additive 2.0 fields.
+            "input_path": input_path,
             "errors": [],
-            "extracted_at": _utc_now(),
+            "extracted_at": now,
         },
         "pages": [], "sections": [], "tables": [], "images": [], "formulas": [],
     }
+
+
+def _finalize_result(result: dict[str, Any]) -> dict[str, Any]:
+    registry = result["registry"]
+    registry["protocol_id"] = registry.get("protocol_id") or registry.get("document_id")
+    registry["document_id"] = registry.get("document_id") or registry["protocol_id"]
+    registry["source_path"] = registry.get("source_path") or registry.get("input_path", "")
+    registry["page_count"] = len(result.get("pages", []))
+    registry["error_count"] = len(registry.get("errors", []))
+    registry["error_message"] = "; ".join(str(error) for error in registry.get("errors", []))
+    registry["processed_at"] = registry.get("extracted_at") or registry.get("processed_at") or _utc_now()
+    return result
 
 
 def is_scanned_pdf(path: str, sample_pages: int = 3, text_threshold: int = 100) -> bool:
@@ -138,10 +159,10 @@ class DoclingExtractor:
         result = _empty_result(document_id, str(source))
         if not source.is_file():
             result["registry"]["errors"].append(f"Input file does not exist: {source}")
-            return result
+            return _finalize_result(result)
         if self.config.timeout_seconds <= 0:
             result["registry"]["errors"].append("timeout_seconds must be greater than zero")
-            return result
+            return _finalize_result(result)
         try:
             state, payload = _run_isolated(
                 _isolated_worker,
@@ -152,15 +173,15 @@ class DoclingExtractor:
             result["registry"]["errors"].append(f"Could not start isolated extraction worker: {type(exc).__name__}: {exc}")
             return result
         if state == "ok":
-            return payload
+            return _finalize_result(payload)
         if state == "timeout":
-            result["registry"].update({"processing_status": "TIMEOUT", "tools_used": ["isolated-worker"]})
+            result["registry"].update({"processing_status": "timeout", "tools_used": ["isolated-worker"]})
             result["registry"]["errors"].append(
                 f"Extraction exceeded the hard timeout of {self.config.timeout_seconds:g} seconds; worker process was terminated."
             )
-            return result
+            return _finalize_result(result)
         result["registry"]["errors"].append(f"Isolated extraction worker failed: {payload}")
-        return result
+        return _finalize_result(result)
 
     def _extract_impl(self, path: str, doc_id: str | None = None) -> dict[str, Any]:
         source = Path(path)
@@ -307,7 +328,7 @@ class DoclingExtractor:
 
         result.update({"pages": pages, "sections": sections, "tables": tables, "images": images})
         result["registry"].update({
-            "processing_status": "SUCCESS", "tools_used": ["docling"],
+            "processing_status": "success", "tools_used": ["docling"],
             "extracted_at": _utc_now(), "markdown_path": str(markdown_path) if markdown_path else None,
             "document_json_path": str(json_path) if json_path else None,
         })
@@ -374,7 +395,7 @@ class DoclingExtractor:
                                "content_text": p["text"], "source_path": str(source)}
                               for p in pages if p["text"].strip()]
         result["registry"].update({
-            "processing_status": "PARTIAL_SUCCESS" if pages or tables else "FAILED",
+            "processing_status": "partial_success" if pages or tables else "failed",
             "tools_used": tools, "extracted_at": _utc_now(),
         })
         if not pages and not tables and not errors:
@@ -401,5 +422,5 @@ def extract_single_document(
     if not selected_path:
         result = _empty_result("document", "")
         result["registry"]["errors"].append("input_path is required")
-        return result
+        return _finalize_result(result)
     return DoclingExtractor(output_dir, config).extract(selected_path, document_id)
