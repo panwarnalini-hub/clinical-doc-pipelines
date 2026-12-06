@@ -68,7 +68,7 @@ For high-volume or distributed processing, consider running Docling Serve as a s
 
 ## Release validation
 
-CI runs unit tests on Python 3.10–3.13 and a Docling integration lane on Python 3.12 for generated DOCX, PPTX, XLSX, and HTML documents. Digital/scanned PDF golden comparisons and field-level comparison with the 1.0.0 clinical pipeline remain required before claiming production equivalence. The process-timeout unit test proves parent-side termination of a deliberately stalled worker; a controlled real-document stall test remains a release gate. Do not treat an upstream Docling version bump as proof of semantic equivalence.
+CI runs unit tests on Python 3.10–3.13 and a Docling integration lane on Python 3.12 for generated DOCX, PPTX, XLSX, HTML, digital PDF, and scanned PDF OCR fixtures. Field-level comparison with representative 1.0.0 clinical-pipeline outputs remains required before claiming production equivalence. The process-timeout unit test proves parent-side termination of a deliberately stalled worker; a controlled real-document stall test remains a release gate. Do not treat an upstream Docling version bump as proof of semantic equivalence.
 
 ## License
 
