@@ -171,7 +171,7 @@ class DoclingExtractor:
             )
         except Exception as exc:
             result["registry"]["errors"].append(f"Could not start isolated extraction worker: {type(exc).__name__}: {exc}")
-            return result
+            return _finalize_result(result)
         if state == "ok":
             return _finalize_result(payload)
         if state == "timeout":
